@@ -1,0 +1,12 @@
+{
+  "antigravity-auto-speaker": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"D:\\PROYECTOS IA\\TEXTOaVoz\\run-hook.ps1\"",
+        "timeout": 10
+      }
+    ]
+  }
+}

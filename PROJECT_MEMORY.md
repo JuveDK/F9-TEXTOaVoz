@@ -1,0 +1,143 @@
+# ⚡PROJECT_MEMORY: TEXTOaVoz (MJO-RA.LIN)⚡
+
+## LVL.1: TRONCO
+- **Propósito Real:** Síntesis de voz neuronal local autónoma para el asistente Antigravity en Windows usando Piper TTS, disparada vía tecla global `F9` o comandos `/speak` y `/leeme`.
+- **Fuentes Globales de Verdad:**
+  - `MAND_TTS`: `D:\PROYECTOS IA\TEXTOaVoz\speak.ps1`
+  - `MAND_READER`: `D:\PROYECTOS IA\TEXTOaVoz\read-last.ps1`
+  - `MAND_HOTKEY`: `D:\PROYECTOS IA\TEXTOaVoz\AntigravityF9.exe`
+  - `CONFIG`: `D:\PROYECTOS IA\TEXTOaVoz\speak-config.json`
+- **DECOYS / LEGACY DESACTIVADOS (2026-11-19):**
+  - ⊗ `D:\PROYECTOS IA\TEXTOaVoz\run-hook.ps1` -> `speak-hook.ps1` (hook `Stop` `antigravity-auto-speaker` deshabilitado en `C:\Users\JDK\.gemini\config\plugins\antigravity-speaker-plugin\hooks.json` y `.agents\hooks.json`; el watcher nativo `SetupTranscriptWatchers` de `AntigravityF9.exe` lo reemplaza al 100%).
+  - ⊗ `D:\PROYECTOS IA\Antigravity+MEMORIAx\notify.ps1` (desactivado en hooks de `memoriax_bridge.py`; `AntigravityF9.exe` emite las notificaciones MEMORIAx vía `_trayIcon.ShowBalloonTip` sin PowerShell).
+  - ⊗ Prohibido eliminar `antigravity-speaker-plugin` completo (contiene el skill `/speak`) o `memoriax-plugin/hooks.json` (gestiona inyección/persistencia SHM).
+- **VERSION MATRIX:**
+  - `piper.exe`: v1.2.0 (Build 2023.11.14-2, x64)
+  - `espeak-ng-data`: v1.51+
+  - `voice_model`: `es_MX-claude-high.onnx` (22050Hz, VITS single-speaker)
+  - `grok_tts_api`: xAI speech endpoint (`https://api.x.ai/v1/audio/speech` / `https://api.x.ai/v1/tts`)
+  - `grok_models`: `grok-tts`, `grok-voice` (Catálogo expandido de 28 voces multilingües incluyendo `iris`, `eve`, `ara`, `luna`, `carina`, `celeste`, `aurora`, `liora`, `ursa`, `lumen`, `lux`, `leo`, `rex`, `sal`, `altair`, `atlas`, `castor`, `cosmo`, `helios`, `helix`, `kepler`, `naksh`, `orion`, `perseus`, `rigel`, `sirius`, `zagan`, `zenith`)
+  - `os_target`: Windows 10/11 x64 (Desktop Session `WinSta0\Default`)
+- **DECOYS AISLADOS:**
+  - ⊗ No leer ni editar modelos descargados de extensiones de Chrome (Read Aloud se sirve vía iframe WebAssembly en `piper.ttstool.com`).
+  - ⊗ Prohibido recrear listeners con `global-hotkeys.ps1` dependientes de Job Objects de Antigravity (mueren al terminar el step). Usar siempre `AntigravityF9.exe` lanzado por WMI o Windows Startup.
+
+## LVL.2: RAMAS PRINCIPALES
+- **Rama 1: Hotkey Listener & Audio Router (`AntigravityF9.exe`)**
+  - Implementación: C# WinForms invisible con `RegisterHotKey(F9, 0x78)` y `RegisterHotKey(F8, 0x77)`.
+  - Detección Doble Pulsación (F9): Temporizador de 350-450ms (`_f9Timer`) con ventana unificada y bandera `_f9StoppedSpeech`.
+    - 1 pulsación en reposo: Inicia lectura del chat activo de Antigravity.
+    - 1 pulsación durante locución: Detiene la locución de inmediato (Stop) sin iniciar lectura accidental.
+    - 2 pulsaciones rápidas (Doble F9) EN CUALQUIER ESTADO: Alterna el modo Autolectura (`AutoSpeak` ON / OFF) tanto en reposo como en medio de una locución activa (deteniendo la voz si se desactiva), actualiza `speak-config.json` y emite el chime armónico correspondiente.
+  - Iconos de Estado Dinámicos de Ultra-Alto Contraste:
+    - Modo Manual (OFF): `speaker.ico` (Azul marino profundo `#0F2D5A` con recuadro negro perimetral y parlante blanco).
+    - Modo Autolectura (ON): `speaker_auto.ico` (Verde esmeralda neón radiante `#00E659` con recuadro negro grueso y parlante negro de máximo contraste).
+    - Multi-Resolución Nativa: Empaquetado con 6 resoluciones directas (16x16, 20x20, 24x24, 32x32, 48x48, 64x64) para evitar desenfoques en la barra de tareas de Windows.
+  - Transcript Watcher Autónomo (100% Desacoplado de Hooks):
+    - `FileSystemWatcher` nativo integrado en `AntigravityF9.exe` sobre `%USERPROFILE%\.gemini\antigravity\brain` y `%USERPROFILE%\.gemini\antigravity-ide\brain`.
+    - Detecta en tiempo real cuando cualquier chat finaliza un turno (`PLANNER_RESPONSE` con `status: DONE`).
+    - Detección de Preguntas Interactivas (`ask_question`): Si el modelo se detiene a preguntar al usuario (tool call `ask_question`), el servicio NO lo descarta como herramienta intermedia y dispara la lectura de la pregunta y sus opciones.
+    - Prevención de Doble Lectura Concurrente (`IsTriggeredBySpeakCommand`): Inspecciona un búfer extendido de 256 KB en busca de invocaciones de `read-last.ps1`, `speak.ps1` o comandos `/leeme`, `/leer`, `/speak`. Si el turno responde a un comando de voz, la autolectura se inhibe silenciosamente para evitar que el residente hable por encima de la lectura solicitada.
+    - Lee automáticamente el chat terminado (incluso en segundo plano o minimizado), sin importar en qué workspace o ventana se encuentre.
+    - **Cola FIFO de Autolectura (`AutoReadQueueWorker`):** Si un proyecto/chat termina mientras otro se está leyendo (autolectura, F9, F8 o `/leeme`), en lugar de descartarse por candado ocupado, se encola en orden FIFO con deduplicación por `transcriptPath` (hasta 20 pendientes) y se despacha secuencialmente apenas termina la lectura en curso (250ms de respiro acústico). Detener con F9 o desactivar `AutoSpeak` vacía la cola.
+    - Invoca `read-last.ps1 -Mode "last" -Auto -TranscriptPath "<path>"` propagando explícitamente el origen de autolectura.
+  - Feedback Acústico: Chime armónico ascendente (C5 -> G5) al activar, y descendente (G5 -> C5) al desactivar.
+  - Sincronización en Tiempo Real: `FileSystemWatcher` bidireccional sobre `speak-config.json` para actualizar el icono al instante si la configuración cambia.
+  - Mezclador de Volumen de Windows: Registra una sesión continua de audio WASAPI (`IAudioSessionControl`) con DisplayName "Antigravity Voz" e icono PE, apareciendo de forma permanente en `ms-settings:apps-volume` y `sndvol.exe`.
+  - Enrutamiento Dinámico: Detecta el dispositivo de salida preferido desde `speak-config.json` (`"OutputDevice"`) o desde la configuración per-app de Windows en `HKCU\Software\Microsoft\Multimedia\Audio\DefaultEndpoint`. Direcciona a Audífonos, Altavoces o WAVE_MAPPER vía `waveOut`.
+  - Modo Reproductor: `AntigravityF9.exe -Play "<wav>"` llamado por `speak.ps1` para que todo el audio del sistema viaje a través del proceso registrado en el Mezclador.
+  - Notificaciones 100% Nativas (Sin PowerShell): Las notificaciones de estado y conexión en caliente de MEMORIAx se emiten exclusivamente vía `_trayIcon.ShowBalloonTip` desde el propio ejecutable `AntigravityF9.exe`, eliminando la ejecución redundante de scripts PowerShell y evitando notificaciones duplicadas en Windows.
+  - Menú Tray: Clic derecho permite alternar Autolectura, conmutar *"Anunciar Proyecto y Chat al leer"*, **conmutar Motor de voz en caliente (Piper, Grok API, Windows OneCore)**, submenú dinámico para **seleccionar Voz de Piper activa (Local ONNX)**, **Modelo de Grok** (`grok-tts`, `grok-voice`) y **Voz de Grok** (catálogo completo de 28 voces encabezado por `iris`), cambiar de dispositivo al vuelo (Predeterminado, Audífonos, Altavoces), abrir el Mezclador de volumen y probar sonido con un chime.
+
+- **Rama 2: Transcript Sanitizer & Natural Speech Engine (`read-last.ps1`)**
+  - Anuncio Previo Condicional por Cambio de Proyecto (`antigravity_last_spoken_project.json`):
+    - Resuelve el nombre del Proyecto vía CDP -> `%LOCALAPPDATA%\AntigravityContextHud\chat_workspaces.json` (0ms) -> `conversation_summaries.db` -> `annotations\<id>.pbtxt`.
+    - Compara `ProjectKey` y `UpdatedAt` con el último proyecto leído: anuncia `"Proyecto <Proyecto>."` si **cambia de proyecto** o si pasaron **`>= 5 minutos`** (`ProjectAnnounceCooldownMin` en `speak-config.json`) desde que terminó la última lectura del mismo proyecto. Si es el mismo proyecto y pasaron `< 5 minutos`, omite el anuncio y lee directo.
+    - Normalización fonética (`Format-ForSpeech`): Separa camelCase (`TEXTOaVoz` -> `TEXTO a Voz`, `WisprMEMORIAx` -> `Wispr MEMORIAx`) y limpia caracteres técnicos.
+  - Filtro Exhaustivo de Lectura Natural (`Sanitize-ForSpeech`):
+    - Supresión de Ruido Alfanumérico: Filtra códigos de color hexadecimales (`#00E659`), direcciones de memoria (`0x80070002`), números de proceso (`PID 18884`), hashes git y UUIDs de 36 caracteres.
+    - Transformación Humana de JSON / Configuración: Reemplaza patrones roboticamente estructurados como `"AutoSpeak": true (Autolectura activada)` por prosa conversacional directa: `Autolectura activada.`
+    - Simplificación de Rutas y Variables de Entorno: Convierte rutas extensas (`%USERPROFILE%\.gemini\...`, `file:///d:/...`) a descripciones claras (ej. *la base de datos de resúmenes*, *el archivo de anotaciones*).
+    - Preservación de Comodines: Mantiene términos contextuales como `<Chat>` y `<Proyecto>` transformándolos a palabras habladas y distinguiéndolos de etiquetas HTML/XML.
+    - Limpieza Tipográfica: Elimina corchetes, llaves, comodines residuales y reemplaza guiones bajos intra-palabra por espacios para evitar la locución molesta de *"guión bajo"*.
+  - Detección de Chat Activo (3 capas):
+    1. Electron CDP (`%APPDATA%\Antigravity\DevToolsActivePort` -> `/c/<conversation_id>`) si está expuesto.
+    2. `annotations\*.pbtxt` (`last_user_view_time` en `%USERPROFILE%\.gemini\{antigravity,antigravity-ide}\annotations`) desempatado por `LastWriteTimeUtc` de `transcript.jsonl`, para identificar la pestaña abierta en pantalla aun sin CDP.
+    3. Fallback directo por archivo `transcript.jsonl` más reciente en `brain\<uuid>\.system_generated\logs\transcript.jsonl` (ignorando carpetas no-chat como `tempmediaStorage` y sin depender del `LastWriteTime` de la carpeta padre).
+  - Soporte de Preguntas Interactivas del Chat: Extrae automáticamente el texto de las preguntas y las opciones de respuesta provenientes de `ask_question` (tanto en formato string JSON como array de objetos), incorporándolas fluidamente a la locución.
+  - Conteo e Interpretación Estricta de Turnos (`Mode <N>`):
+    - Al invocar `/leeme <N>` o `/leer <N>` (ej. `1`, `2`, `3`), filtra y excluye el turno del propio comando de lectura del transcript.
+    - Selecciona exactamente los últimos N turnos conversacionales reales y reproduce en secuencia: *"Tu dijiste: [pregunta]"* seguido de *"Respuesta: [asistente]"* por cada uno de los turnos solicitados.
+    - Modo `last` (por defecto en F9 y autolectura): Reproduce únicamente la respuesta del asistente.
+    - Modo `todo`: Reproduce la conversación completa respetando la alternancia usuario/asistente.
+  - Limpieza de Depuración: Regex ASCII-safe para omitir cabecera `[CHEQUEO LIN-MJO]`, bloques `PROJECT_MEMORY.DIFF`, bloques de código multilínea, checklists y metadatos de agentes.
+
+- **Rama 3: Motor de Síntesis, Streaming y Calibración de Pausas (`speak.ps1`)**
+  - **[2026-11-01] Integración Motor Grok / xAI TTS API (Cloud Multilingüe Español) y Alerta Visual en Tray:**
+    - Endpoint: `https://api.x.ai/v1/tts` con payload oficial `{ text, voice_id, language: "es", output_format: { codec: "wav", sample_rate: 24000 } }`.
+    - Soporte del catálogo de 28 voces multilingües con español nativo fluido encabezado por `iris` (`iris`, `eve`, `ara`, `luna`, `carina`, `celeste`, `aurora`, `liora`, `ursa`, `lumen`, `lux`, `leo`, `rex`, `sal`, etc.).
+    - Inferencia asíncrona no bloqueante: implementada con `[System.Net.Http.HttpClient]` (`SendAsync`) sin lanzar subprocesos pesados.
+    - Pipelining de streaming con doble pre-buffer idéntico a Piper para latencia ultra-baja.
+    - **Supresión Estricta de Fallback Automático a Modelo Local (Regla de Usuario):** Si el motor seleccionado es `grok`, los fallos de autenticación, saldo o conexión NO saltan a Piper ni a Windows OneCore. La locución se detiene y se alerta al usuario.
+    - **Alerta Visual Periódica de Tray (`AntigravityF9`):** Ante fallo o falta de API key (`GrokApiKey`), el residente activa un temporizador de parpadeo que destella dos veces a rojo (`speaker_error.ico`) cada 4 segundos, notificando en el tooltip y desplegando un ítem de error en el menú contextual con enlace directo a `https://console.x.ai/`. Al conmutar de motor o ingresar la clave válida (`-GrokOk`), el parpadeo se detiene instantáneamente.
+    - Configuración en `speak-config.json`: campos `GrokApiKey`, `GrokModel` y `GrokVoice`.
+  - Pausa de 1 Segundo tras el Anuncio (`IntroPause: 1.0`):
+    - El anuncio de contexto se aísla como Chunk 0.
+    - Se inyectan 44.100 muestras de silencio digital PCM puro (1.0s a 22.050 Hz) al final del buffer WAV del anuncio, logrando una pausa limpia y calibrada antes de arrancar la locución del mensaje.
+  - Pipelining con Doble Pre-Búfer en Paralelo (Cero Latencia entre Oraciones):
+    - Resuelve y elimina el retraso artificial de ~2.2 segundos que se producía tras puntos o encabezados cortos.
+    - Inicia la síntesis neuronal de Chunk 0 y Chunk 1 concurrentemente en segundo plano desde el primer milisegundo.
+    - Mantiene un lookahead de 2 bloques: mientras Chunk $i$ se reproduce, Chunk $i+1$ ya está en disco y Chunk $i+2$ se sintetiza en paralelo.
+    - Supresión del "Doble Punto": Retiro de `$sText += " ."` que introducía un segundo silencio oracional innecesario en cada bloque.
+    - Calibración de Silencio Inter-Oracional y Saltos de Línea (`speak-config.json` + `speak.ps1`): `SentenceSilence` (`0.28s`), `LinePause` (`0.45s` tras cada `\n`) y `ParagraphPause` (`0.65s` tras `\n\n`).
+    - Balance de Fragmentación (`Split-TextIntoChunks`): Respeta cada salto de línea real sin fusionar líneas distintas en un mismo bloque, subdividiendo solo dentro de la misma línea si supera 28 palabras e inyectando la pausa PCM exacta por chunk en Piper y Grok.
+  - Corrección Acústica de Hardware: Inyección PCM de 50ms de silencio inicial (evita corte del DAC) y 50ms inter-chunk (150ms final).
+  - Estabilización Fonética: `--noise_w 0.4` y `--noise_scale 0.55` para evitar letras atropelladas a velocidades elevadas (`Rate 1.58`).
+  - **[2026-11-06] Motor de Traducción Dual a Español (Google GTX / Modelo IA Gemini Flash):**
+    - Capacidad de traducción en tiempo real integrada en `speak.ps1` (`Invoke-TranslateToSpanish` con `Invoke-GoogleTranslateToSpanish` e `Invoke-ModelTranslateToSpanish`).
+    - **Doble Motor Conmutable:**
+      - **Google Translate (`google`):** Ultra-rápido (<100 ms), sin consumo de tokens ni dependencias de API keys.
+      - **Modelo de IA (`model` / `gemini`):** Traducción de alta fidelidad con `gemini-3.5-flash-lite` utilizando `$env:GEMINI_API_KEY`. Preserva entonación, tecnicismos y expresiones coloquiales.
+    - **Bypass Absoluto e Instantáneo (0 ms red):** Cuando la traducción está desactivada (`"AutoTranslate": false` o ticket desmarcado), el sistema omite de raíz cualquier consulta a internet o detección de idioma, sintetizando de inmediato sin retraso.
+    - **Control Interactivo en Bandeja de Windows:** Submenú *"Motor de traducción activo"* en `AntigravityF9.exe` para alternar entre Google Translate y Modelo de IA con un solo clic, sincronizado bidireccionalmente con `"TranslateEngine"` en `speak-config.json`.
+    - Detección automática de idioma y resiliencia: Si el modelo falla o da timeout, conmuta automáticamente a Google Translate como fallback seguro sin interrumpir la voz.
+  - **[2026-11-02] Sistema de Señalización Acústica (Feedback Tetra-Estado F8 / F9 / Locución):**
+    - **Bip 1 (Inicio / Captura):** 880 Hz (A5), 75ms con ventana Hann anti-pop. Se emite inmediatamente al pulsar `F8` (selección capturada) o `F9` (lectura de chat iniciada).
+    - **Bip 2 (Traducción / Grave):** 340 Hz, 140ms. Se emite cuando el detector confirma que el texto es extranjero y se despacha a Google Translate.
+    - **Bip 3 (Audio Listo / Locución):** Micro-arpegio ascendente brillante (659 Hz -> 987 Hz, 90ms). Se emite en el momento exacto en que el primer chunk de audio está listo y la voz comienza a hablar.
+    - **Bip 4 (Fin de Lectura / Completado):** Cadencia descendente suave de resolución (784 Hz -> 523 Hz [G5 -> C5], 110ms). Se emite automáticamente al terminar de leer cualquier contenido por completo.
+    - Implementación: Generación directa PCM sintetizada en `WaveOutPlayer` (`PlayBeepByName`) con canalización IPC Pipe bidireccional (`AntigravityF9_Command`) entre scripts PowerShell y el proceso WASAPI residente.
+  - **[2026-11-06] Ecualizador Nativo C# en AntigravityF9.exe (AgyEQ — Zero Overhead JIT):**
+    - Motor: Filtros biquad IIR (Audio EQ Cookbook, Robert Bristow-Johnson) integrados directamente en C# nativo dentro de `AntigravityF9.cs` / `AntigravityF9.exe`.
+    - Eliminación de Latencia JIT: Erradicó el bloque dinámico `Add-Type` de `speak.ps1` que invocaba a `csc.exe` en cada proceso con un retraso fijo de 1.18 segundos. Ahora la ecualización corre en 0.02 ms en memoria RAM durante `PlayWav`.
+    - Integración: `WaveOutPlayer.PlayWav` lee el preset desde `speak-config.json` y aplica `AgyEQ.Apply(bytes, preset)` in-place antes de despachar las muestras PCM al buffer WASAPI.
+    - Presets: `"clear"` (default), `"warm"`, `"natural"`, `"off"`.
+    - Preset `"clear"`: HPF 120Hz · Peaking 2.8kHz +3.5dB · Peaking 5kHz +2dB · HighShelf 8kHz +2.5dB · Anti-clip automático si peak >0.95.
+    - Preset `"warm"`: HPF 80Hz · Peaking 250Hz +2dB · Peaking 2.5kHz +1.5dB · HighShelf 8kHz -1dB.
+    - Preset `"natural"`: HPF 100Hz · Peaking 3kHz +1.5dB · HighShelf 9kHz +1dB.
+    - **INV:** La ecualización se procesa exclusivamente en C# nativo compilado en `AntigravityF9.exe`. `speak.ps1` mantiene `Apply-WavEQ` como no-op delegado.
+
+## LVL.3: RAMAS ATÍPICAS Y REGLAS DE ORO
+- **INV: ¬Pass.Text.Argument**: En `/speak` y `/leeme`, el modelo NUNCA debe pasar texto con `-Text`. La delegación es 100% autónoma a `read-last.ps1`.
+- **BLAST RADIUS**: Mantener `SentenceSilence` en 0.18s y `IntroPause` en 1.0s en `speak-config.json` garantiza la armonía temporal entre la introducción y la locución principal.
+- **PARALLEL PIPER**: La síntesis concurrente de hasta 2 procesos `piper.exe` sobre CPU consume ~1.6s y garantiza streaming sin vacíos en archivos WAV con hardware estándar.
+
+## LVL.4: HALLAZGOS TÉCNICOS DEL CREADOR (AUDITORÍA OFICIAL)
+- **Read Aloud (`ken107/read-aloud` y `piper-browser-extension`):**
+  - Modelos: Carga ONNX estándar de Hugging Face mediante `piper.ttstool.com`.
+  - Invariante de aceleración (`tts-engines.js:1133`): `externalPlayback: options.rate && options.rate != 1`. Acelera la reproducción acústica en lugar de destrozar los pesos de duración neuronal VITS con `length_scale < 0.7`.
+- **Piper TTS (Rhasspy / Michael Hansen):**
+  - `--noise_w 0.4`: Mitigación directa de la "mezcla de letras". Reduce la variabilidad estocástica en el ancho de fonemas, asegurando que las consonantes de ataque (*tr, pr, cl, p, t, k*) reciban al menos 30-40 ms incluso a 1.58x de velocidad.
+  - `--noise_scale 0.55`: Reduce artefactos y siseos parásitos en el vocoder neuronal.
+  - `--sentence_silence 0.18`: Pausa breve y conversacional entre oraciones dentro del mismo bloque.
+- **Física del Subsistema de Audio de Windows (WASAPI / DirectSound):**
+  - Silencio de Ataque (50-80 ms): El DAC físico tarda hasta 50 ms en desmutear el stream de audio. Sin padding, la primera consonante es físicamente tragada por el chip.
+  - Silencio de Cola (150-250 ms): Permite al buffer vaciarse completamente antes de que `waveOut` termine y libere el archivo WAV.
+- **Detección Interna de Antigravity (CDP):**
+  - Lectura de `%APPDATA%\Antigravity\DevToolsActivePort` -> URL `/c/<conversation_id>`. Permite asociar `F9` a la pestaña activa en pantalla con 15 ms de latencia.
+- **Intercepción de Preguntas Interactivas (`ask_question`):**
+  - En la arquitectura de Antigravity, `ask_question` es un tool call terminal que suspende el ciclo del agente a la espera de intervención humana. Descartarlo como "herramienta en ejecución" silencia la interacción. Se trata como turno completo de asistente extrayendo pregunta y opciones.
+- **Prevención de Carrera en Comandos de Voz:**
+  - Cuando el modelo procesa `/leer` o `/leeme`, el evento de fin de turno del modelo (`PLANNER_RESPONSE`) ocurre casi a la par del proceso de síntesis. La lectura del historial hacia atrás (256 KB) con `IsTriggeredBySpeakCommand` previene que el watcher residente compita por el candado `Global\AntigravitySpeakerLock`.
+- **Exclusión de Comandos del Historial Conversacional:**
+  - Los comandos `/leer <N>` y `/leeme <N>` son instrucciones operativas, no parte del diálogo. Omitirlos del stack de turnos garantiza que N siempre represente exactamente N intercambios reales de información.
