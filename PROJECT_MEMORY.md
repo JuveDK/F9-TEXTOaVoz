@@ -141,3 +141,6 @@
   - Cuando el modelo procesa `/leer` o `/leeme`, el evento de fin de turno del modelo (`PLANNER_RESPONSE`) ocurre casi a la par del proceso de síntesis. La lectura del historial hacia atrás (256 KB) con `IsTriggeredBySpeakCommand` previene que el watcher residente compita por el candado `Global\AntigravitySpeakerLock`.
 - **Exclusión de Comandos del Historial Conversacional:**
   - Los comandos `/leer <N>` y `/leeme <N>` son instrucciones operativas, no parte del diálogo. Omitirlos del stack de turnos garantiza que N siempre represente exactamente N intercambios reales de información.
+- **Calibración de Pausas y Silencios PCM (`speak.ps1` / `speak-config.json`):**
+  - `Add-WavPadding` descuenta `SentenceSilence * 0.5` del `tail` en Piper para evitar la doble acumulación (`--sentence_silence` + `tail` + `lead`).
+  - Valores calibrados: `SentenceSilence=0.18s`, `LinePause=0.26s`, `ParagraphPause=0.40s`, `IntroPause=0.45s`; `Split-TextIntoChunks` divide también por `;` en bloques largos.

@@ -11,17 +11,17 @@
     [Parameter(Mandatory=$false)]
     [double]$Rate = 1.0,
     [Parameter(Mandatory=$false)]
-    [double]$SentenceSilence = 0.28,
+    [double]$SentenceSilence = 0.18,
     [Parameter(Mandatory=$false)]
-    [double]$LinePause = 0.45,
+    [double]$LinePause = 0.26,
     [Parameter(Mandatory=$false)]
-    [double]$ParagraphPause = 0.65,
+    [double]$ParagraphPause = 0.40,
     [Parameter(Mandatory=$false)]
     [double]$Volume = 1.0,
     [Parameter(Mandatory=$false)]
     [string]$IntroText,
     [Parameter(Mandatory=$false)]
-    [double]$IntroPause = 1.0,
+    [double]$IntroPause = 0.45,
     [Parameter(Mandatory=$false)]
     [string]$ApiKey,
     [Parameter(Mandatory=$false)]
@@ -161,7 +161,7 @@ function Split-TextIntoChunks([string]$text, [int]$maxWords = 28, [double]$sente
     $chunks = @()
     foreach ($entry in $lineEntries) {
         # Dividir solo dentro de la misma linea si excede maxWords (nunca fusionar lineas distintas)
-        $rawParts = @([System.Text.RegularExpressions.Regex]::Split($entry.Text, '(?<=[.?!:])\s+') | Where-Object { $_.Trim() })
+        $rawParts = @([System.Text.RegularExpressions.Regex]::Split($entry.Text, '(?<=[.?!:;])\s+') | Where-Object { $_.Trim() })
         $lineChunks = @()
         $current = ""
 
@@ -1644,9 +1644,10 @@ if ($selectedEngine -eq "piper" -and (Test-Path $piperExe)) {
                         $isLast = ($i -eq ($chunks.Count - 1))
                         $isIntro = ($i -eq 0 -and $hasIntroChunk)
 
-                        $lead = if ($isFirst) { 0.05 } else { 0.01 }
+                        $lead = if ($isFirst) { 0.04 } else { 0.01 }
                         $chunkPause = if ($null -ne $chunks[$i].PauseAfter) { [double]$chunks[$i].PauseAfter } else { $selectedLinePause }
-                        $tail = if ($isLast) { 0.15 } elseif ($isIntro) { [Math]::Max(0.5, [double]$selectedIntroPause) } else { [Math]::Max(0.15, $chunkPause) }
+                        $effectiveTail = [Math]::Max(0.08, $chunkPause - ($selectedSentenceSilence * 0.5))
+                        $tail = if ($isLast) { 0.12 } elseif ($isIntro) { [Math]::Max(0.25, [double]$selectedIntroPause) } else { $effectiveTail }
 
                         Add-WavPadding -filePath $tempFiles[$i] -leadSec $lead -tailSec $tail
                         Apply-WavEQ -filePath $tempFiles[$i] -preset $selectedEQPreset
